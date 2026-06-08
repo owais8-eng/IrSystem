@@ -1,0 +1,212 @@
+version: "3.9"
+
+networks:
+  ir_net:
+    driver: bridge
+
+volumes:
+  ir_data:
+
+services:
+
+  data_extraction:
+    build: ./services/data_extraction
+    container_name: ir_data_extraction
+    ports:
+      - "8001:8001"
+    volumes:
+      - ir_data:/app/data
+      - ./data:/app/data/host
+    networks:
+      - ir_net
+    environment:
+      - SERVICE_PORT=8001
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  preprocessing:
+    build: ./services/preprocessing
+    container_name: ir_preprocessing
+    ports:
+      - "8002:8002"
+    volumes:
+      - ir_data:/app/data
+    networks:
+      - ir_net
+    environment:
+      - SERVICE_PORT=8002
+    depends_on:
+      data_extraction:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  indexing:
+    build: ./services/indexing
+    container_name: ir_indexing
+    ports:
+      - "8003:8003"
+    volumes:
+      - ir_data:/app/data
+    networks:
+      - ir_net
+    environment:
+      - SERVICE_PORT=8003
+      - PREPROCESSING_URL=http://preprocessing:8002
+    depends_on:
+      preprocessing:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  retrieval_vsm:
+    build: ./services/retrieval_vsm
+    container_name: ir_retrieval_vsm
+    ports:
+      - "8004:8004"
+    volumes:
+      - ir_data:/app/data
+    networks:
+      - ir_net
+    environment:
+      - SERVICE_PORT=8004
+      - INDEXING_URL=http://indexing:8003
+    depends_on:
+      indexing:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  retrieval_bm25:
+    build: ./services/retrieval_bm25
+    container_name: ir_retrieval_bm25
+    ports:
+      - "8005:8005"
+    volumes:
+      - ir_data:/app/data
+    networks:
+      - ir_net
+    environment:
+      - SERVICE_PORT=8005
+      - INDEXING_URL=http://indexing:8003
+    depends_on:
+      indexing:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  retrieval_embedding:
+    build: ./services/retrieval_embedding
+    container_name: ir_retrieval_embedding
+    ports:
+      - "8006:8006"
+    volumes:
+      - ir_data:/app/data
+    networks:
+      - ir_net
+    environment:
+      - SERVICE_PORT=8006
+    depends_on:
+      preprocessing:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8006/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  hybrid:
+    build: ./services/hybrid
+    container_name: ir_hybrid
+    ports:
+      - "8007:8007"
+    networks:
+      - ir_net
+    environment:
+      - SERVICE_PORT=8007
+      - VSM_URL=http://retrieval_vsm:8004
+      - BM25_URL=http://retrieval_bm25:8005
+      - EMBEDDING_URL=http://retrieval_embedding:8006
+    depends_on:
+      - retrieval_vsm
+      - retrieval_bm25
+      - retrieval_embedding
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8007/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  query_refinement:
+    build: ./services/query_refinement
+    container_name: ir_query_refinement
+    ports:
+      - "8008:8008"
+    networks:
+      - ir_net
+    environment:
+      - SERVICE_PORT=8008
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8008/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  evaluation:
+    build: ./services/evaluation
+    container_name: ir_evaluation
+    ports:
+      - "8009:8009"
+    volumes:
+      - ir_data:/app/data
+    networks:
+      - ir_net
+    environment:
+      - SERVICE_PORT=8009
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8009/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  api_gateway:
+    build: ./services/api_gateway
+    container_name: ir_api_gateway
+    ports:
+      - "8000:8000"
+    networks:
+      - ir_net
+    environment:
+      - SERVICE_PORT=8000
+      - PREPROCESSING_URL=http://preprocessing:8002
+      - INDEXING_URL=http://indexing:8003
+      - VSM_URL=http://retrieval_vsm:8004
+      - BM25_URL=http://retrieval_bm25:8005
+      - EMBEDDING_URL=http://retrieval_embedding:8006
+      - HYBRID_URL=http://hybrid:8007
+      - QUERY_REFINEMENT_URL=http://query_refinement:8008
+      - EVALUATION_URL=http://evaluation:8009
+    depends_on:
+      - hybrid
+      - query_refinement
+      - evaluation
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
